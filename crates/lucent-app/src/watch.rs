@@ -201,17 +201,18 @@ pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     })
 }
 
-/// Any visible, uncloaked, maximized app window on `monitor`: keeps the adaptive bar stretched when a smaller
-/// unmaximized window is opened on top of a maximized app.
+/// Any visible, uncloaked, maximized or snapped split-screen app windows on `monitor`: keeps the adaptive bar stretched
+/// when a smaller window is opened on top of a maximized app, or when two+ windows fill the screen in Windows Snap.
 fn any_maximized_on(monitor: RECT) -> bool {
     struct Ctx {
         monitor: RECT,
         found: bool,
+        rects: Vec<RECT>,
     }
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
-        unsafe {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
+        let zoomed = unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return BOOL(1);
             }
             let mut cloaked = 0u32;
@@ -219,20 +220,77 @@ fn any_maximized_on(monitor: RECT) -> bool {
             if cloaked != 0 {
                 return BOOL(1);
             }
-        }
+            IsZoomed(hwnd).as_bool()
+        };
         if let Some(info) = foreground_info(hwnd) {
             if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
-                ctx.found = true;
-                return BOOL(0);
+                if zoomed
+                    || (info.rect.left <= ctx.monitor.left
+                        && info.rect.top <= ctx.monitor.top
+                        && info.rect.right >= ctx.monitor.right
+                        && info.rect.bottom >= ctx.monitor.bottom)
+                {
+                    ctx.found = true;
+                    return BOOL(0);
+                }
+                ctx.rects.push(info.rect);
             }
         }
         BOOL(1)
     }
-    let mut ctx = Ctx { monitor, found: false };
+    let mut ctx = Ctx { monitor, found: false, rects: Vec::new() };
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
     }
-    ctx.found
+    ctx.found || covers_split(&ctx.rects, monitor)
+}
+
+/// True when 2+ snapped windows together cover at least 85% of `monitor` (e.g. left/right or 3/4-way Snap).
+fn covers_split(rects: &[RECT], monitor: RECT) -> bool {
+    let mw = (monitor.right - monitor.left) as i64;
+    let mh = (monitor.bottom - monitor.top) as i64;
+    if mw <= 0 || mh <= 0 || rects.len() < 2 {
+        return false;
+    }
+    let min_h = (mh * 40) / 100;
+    let clipped: Vec<RECT> = rects
+        .iter()
+        .filter_map(|r| {
+            let l = r.left.max(monitor.left);
+            let t = r.top.max(monitor.top);
+            let right = r.right.min(monitor.right);
+            let b = r.bottom.min(monitor.bottom);
+            (right > l && (b - t) as i64 >= min_h).then_some(RECT { left: l, top: t, right, bottom: b })
+        })
+        .collect();
+    if clipped.len() < 2 {
+        return false;
+    }
+    let mut xs: Vec<i32> = clipped.iter().flat_map(|r| [r.left, r.right]).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    let mut covered: i64 = 0;
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let mut ys: Vec<(i32, i32)> = clipped.iter().filter(|r| r.left <= x0 && r.right >= x1).map(|r| (r.top, r.bottom)).collect();
+        if ys.is_empty() {
+            continue;
+        }
+        ys.sort_unstable();
+        let (mut cur_t, mut cur_b) = ys[0];
+        let mut y_span: i64 = 0;
+        for (t, b) in ys.into_iter().skip(1) {
+            if t <= cur_b {
+                cur_b = cur_b.max(b);
+            } else {
+                y_span += (cur_b - cur_t) as i64;
+                (cur_t, cur_b) = (t, b);
+            }
+        }
+        y_span += (cur_b - cur_t) as i64;
+        covered += (x1 - x0) as i64 * y_span;
+    }
+    covered * 100 >= mw * mh * 85
 }
 
 /// `keep_others`: focus is on another screen (or the desktop, whose window spans them all), so whatever covered this
@@ -489,6 +547,19 @@ mod tests {
         // Lucent's own foreground (e.g. Win key Search) leaves immediately.
         let own = ForegroundInfo { own_process: true, ..chrome };
         assert_eq!(resolve_gaming(true, true, Some(&own), &mut since, t0), (false, false));
+    }
+
+    #[test]
+    fn split_screen_windows_count_as_maximized_coverage() {
+        let mon = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let left = RECT { left: 0, top: 0, right: 1280, bottom: 1382 };
+        let right = RECT { left: 1280, top: 0, right: 2560, bottom: 1382 };
+        assert!(!covers_split(&[left], mon));
+        assert!(covers_split(&[left, right], mon));
+        // Two small floating windows do not trigger stretch.
+        let s1 = RECT { left: 100, top: 100, right: 700, bottom: 800 };
+        let s2 = RECT { left: 800, top: 100, right: 1400, bottom: 800 };
+        assert!(!covers_split(&[s1, s2], mon));
     }
 }
 
