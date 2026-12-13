@@ -12,9 +12,10 @@ use lucent_core::win32::dock::{
     d3d_fullscreen, foreground_info, in_edge_gap, near_any, should_hide_for,
 };
 use parking_lot::Mutex;
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow, IsIconic, IsWindowVisible, IsZoomed};
 use windows::core::BOOL;
 use winit::event_loop::EventLoopProxy;
 
@@ -165,6 +166,40 @@ pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     })
 }
 
+/// Any visible, uncloaked, maximized app window on `monitor`: keeps the adaptive bar stretched when a smaller
+/// unmaximized window (popup, Explorer, Settings) is opened on top of a maximized app.
+fn any_maximized_on(monitor: RECT) -> bool {
+    struct Ctx {
+        monitor: RECT,
+        found: bool,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
+            if cloaked != 0 {
+                return BOOL(1);
+            }
+        }
+        if let Some(info) = foreground_info(hwnd) {
+            if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
+                ctx.found = true;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { monitor, found: false };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.found
+}
+
 /// `keep_others`: focus is on another screen (or the desktop, whose window spans them all), so whatever covered this
 /// one may still do so.
 fn elsewhere(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
@@ -218,9 +253,14 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         }
         for (i, (d, st)) in docks.iter().zip(per.iter_mut()).enumerate() {
             let edge = d.edge.unwrap_or(edge);
-            // Clicking the dock itself or a transient focus gap must not shrink the adaptive bar mid-switch.
+            // Clicking the dock itself or a transient focus gap must not shrink the adaptive bar mid-switch;
+            // and opening a smaller window on top of a maximized app keeps the bar stretched.
             let transient_focus = fg.as_ref().is_none_or(|f| f.own_process);
-            let raw_maximized = if transient_focus { st.maximized } else { maximized_on(fg.as_ref(), d.monitor) };
+            let raw_maximized = if transient_focus {
+                st.maximized
+            } else {
+                maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor)
+            };
             let maximized = if raw_maximized {
                 st.unmax_since = None;
                 true
