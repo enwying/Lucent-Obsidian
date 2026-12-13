@@ -397,6 +397,8 @@ pub struct Dock {
     screen: (f32, f32),
     /// Adaptive bar: 0 = floating capsule, 1 = stretched along the whole edge; `wide` = a maximized app is in front.
     full: f32,
+    /// Eased width of the auto-balanced Search widget (0 = not yet initialized).
+    search_w: f32,
     pub wide: bool,
     grab: Option<Grab>,
     resize: Option<Resize>,
@@ -524,6 +526,7 @@ impl Dock {
             app_vol: None,
             app_vol_wheel: None,
             pill_w: 0.0,
+            search_w: 0.0,
             layout: DockLayout { width: 0.0, items: Vec::new() },
             pos: HashMap::new(),
             alpha: HashMap::new(),
@@ -1419,7 +1422,8 @@ impl Dock {
         self.widgets.measure(&parts, m);
         let mut strip = self.strip();
         let start_w = if self.side() { 1.0 } else { self.settings.start_button_width as f32 };
-        // Auto-balance: grow/shrink the Search widget on the left side so the divider stays centered.
+        let mut moving = false;
+        // Auto-balance: smoothly grow/shrink the Search widget on the left side so the divider stays centered.
         if !self.side() {
             let apps_pos = strip.iter().position(|e| matches!(e, Strip::Apps(_)));
             let search_pos = strip.iter().position(|e| {
@@ -1432,10 +1436,15 @@ impl Dock {
                         let left_w = sep.x;
                         let right_w = probe.width - (sep.x + sep.w);
                         let delta = if self.rtl() { left_w - right_w } else { right_w - left_w };
-                        if let Strip::Widget(k, ref mut w) = strip[si] {
-                            let balanced = (*w + delta).clamp(40.0, 260.0);
-                            *w = balanced;
-                            self.widgets.widths[k] = balanced;
+                        if let Strip::Widget(wi, ref mut w) = strip[si] {
+                            let target = (*w + delta).clamp(40.0, 260.0);
+                            if first || self.search_w == 0.0 {
+                                self.search_w = target;
+                            } else {
+                                moving |= approach(&mut self.search_w, target, k, 0.25);
+                            }
+                            *w = self.search_w;
+                            self.widgets.widths[wi] = self.search_w;
                         }
                     }
                 }
@@ -1443,7 +1452,6 @@ impl Dock {
         }
         let _ = rtl;
         self.layout = self.fit_layout(start_w, &strip, empty_w);
-        let mut moving = false;
         if first {
             self.pill_w = self.layout.width;
         }
