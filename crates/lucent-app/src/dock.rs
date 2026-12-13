@@ -1417,8 +1417,30 @@ impl Dock {
         let card_radius = widgets::card_radius(self.radius(), &self.size);
         let parts = CxParts { settings: &self.settings, theme: &self.theme, size: &self.size, lang: self.lang, now: chrono::Local::now(), card_radius, icons: &self.icons, pictures: &self.pictures };
         self.widgets.measure(&parts, m);
-        let strip = self.strip();
+        let mut strip = self.strip();
         let start_w = if self.side() { 1.0 } else { self.settings.start_button_width as f32 };
+        // Auto-balance: grow/shrink the Search widget on the left side so the divider stays centered.
+        if !self.side() {
+            let apps_pos = strip.iter().position(|e| matches!(e, Strip::Apps(_)));
+            let search_pos = strip.iter().position(|e| {
+                matches!(e, Strip::Widget(k, _) if self.widgets.items.get(*k).is_some_and(|it| it.widget == "search"))
+            });
+            if let (Some(si), Some(ai)) = (search_pos, apps_pos) {
+                if si < ai && ai + 1 < strip.len() {
+                    let probe = layout::dock(&self.size, start_w, self.settings.start_slot as usize, &strip, empty_w, self.rtl());
+                    if let Some(sep) = probe.items.iter().find(|p| matches!(p.node, Node::Separator)) {
+                        let left_w = sep.x;
+                        let right_w = probe.width - (sep.x + sep.w);
+                        let delta = if self.rtl() { left_w - right_w } else { right_w - left_w };
+                        if let Strip::Widget(k, ref mut w) = strip[si] {
+                            let balanced = (*w + delta).clamp(40.0, 260.0);
+                            *w = balanced;
+                            self.widgets.widths[k] = balanced;
+                        }
+                    }
+                }
+            }
+        }
         let _ = rtl;
         self.layout = self.fit_layout(start_w, &strip, empty_w);
         let mut moving = false;

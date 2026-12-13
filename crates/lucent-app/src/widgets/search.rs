@@ -298,15 +298,16 @@ impl DockWidget for Search {
         if span == Span::One { 8.0 + 24.0 + 8.0 } else { span_width(size, span) }
     }
 
-    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
+    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], _span: Span) {
         let cx = ui.cx;
         let (muted, faint, text_c, accent) = (cx.theme.muted, cx.theme.faint, cx.theme.text, cx.theme.accent);
         if ui.card(r, true) {
             ui.toggle_flyout = true;
         }
         let cy = r[1] + r[3] / 2.0;
-        self.compact = span == Span::One;
-        if span == Span::One {
+        let compact = r[2] < 64.0;
+        self.compact = compact;
+        if compact {
             ui.glyph(glyph::SEARCH, 15.0, r[0] + r[2] / 2.0, cy, muted);
             return;
         }
