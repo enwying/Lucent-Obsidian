@@ -143,6 +143,7 @@ struct PerDock {
     /// The window that covers this screen (`keep_others`), 0 when none.
     cover: isize,
     maximized: bool,
+    unmax_since: Option<Instant>,
     auto: AutoHide,
     /// Shown over a fullscreen app by the edge (`fullscreen_reveal`).
     peek: bool,
@@ -187,7 +188,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             let mut s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
-                per = s.docks.iter().map(|_| PerDock { full: false, cover: 0, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default(), stale: StaleHold::default() }).collect();
+                per = s.docks.iter().map(|_| PerDock { full: false, cover: 0, maximized: false, unmax_since: None, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default(), stale: StaleHold::default() }).collect();
             }
             for (d, st) in s.docks.iter_mut().zip(per.iter_mut()) {
                 if std::mem::take(&mut d.revealed) {
@@ -217,7 +218,19 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         }
         for (i, (d, st)) in docks.iter().zip(per.iter_mut()).enumerate() {
             let edge = d.edge.unwrap_or(edge);
-            let maximized = maximized_on(fg.as_ref(), d.monitor);
+            // Clicking the dock itself or a transient focus gap must not shrink the adaptive bar mid-switch.
+            let transient_focus = fg.as_ref().is_none_or(|f| f.own_process);
+            let raw_maximized = if transient_focus { st.maximized } else { maximized_on(fg.as_ref(), d.monitor) };
+            let maximized = if raw_maximized {
+                st.unmax_since = None;
+                true
+            } else if st.maximized {
+                let since = *st.unmax_since.get_or_insert(now);
+                fast = true;
+                now.duration_since(since) < Duration::from_millis(180)
+            } else {
+                false
+            };
             let fullscreen = should_hide_for(fg.as_ref(), d.monitor, d3d);
             let mut full = (hide_full && fullscreen) || (hide_max && maximized);
             full |= gaming && (!keep_others || fg.as_ref().is_some_and(|f| f.monitor == d.monitor));
