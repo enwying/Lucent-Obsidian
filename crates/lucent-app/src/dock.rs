@@ -40,7 +40,7 @@ const SIDE_STRIP_ROOM: f32 = 2400.0;
 const SLIDE_RATE: f32 = 16.0;
 const PREVIEW_RATE: f32 = 25.0;
 /// Layout glide rate, 1/s (positions, capsule width, fades).
-const LAYOUT_RATE: f32 = 20.0;
+const LAYOUT_RATE: f32 = 10.0;
 const LABEL_RATE: f32 = 25.0;
 const MENU_FONT: f32 = 13.0;
 const MENU_ICON: f32 = 15.0;
@@ -1446,7 +1446,7 @@ impl Dock {
                             if first || self.search_w == 0.0 {
                                 self.search_w = target;
                             } else {
-                                moving |= approach(&mut self.search_w, target, k, 0.25);
+                                moving |= approach(&mut self.search_w, target, k, 0.05);
                             }
                             // Layout uses `target` so the divider & right side never bounce; drawn width eases via `search_w`.
                             *w = target;
