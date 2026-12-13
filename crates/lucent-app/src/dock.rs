@@ -695,9 +695,12 @@ impl Dock {
     fn strip(&self) -> Vec<Strip> {
         Widgets::strip(&self.layout_items, &self.widgets)
             .into_iter()
-            .map(|e| match e {
-                widgets::StripEntry::Apps => Strip::Apps(self.apps.len()),
-                widgets::StripEntry::Widget(k) => Strip::Widget(k, self.widgets.widths[k]),
+            .filter_map(|e| match e {
+                widgets::StripEntry::Apps => Some(Strip::Apps(self.apps.len())),
+                widgets::StripEntry::Widget(k) => {
+                    let w = self.widgets.widths[k];
+                    (w > 0.0).then_some(Strip::Widget(k, w))
+                }
             })
             .collect()
     }
