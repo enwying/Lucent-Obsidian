@@ -397,7 +397,7 @@ pub struct Dock {
     screen: (f32, f32),
     /// Adaptive bar: 0 = floating capsule, 1 = stretched along the whole edge; `wide` = a maximized app is in front.
     full: f32,
-    /// Eased width of the auto-balanced Search widget (0 = not yet initialized).
+    /// Eased width of the auto-balanced Search widget (0 = inactive / uninitialized).
     search_w: f32,
     pub wide: bool,
     grab: Option<Grab>,
@@ -1388,7 +1388,7 @@ impl Dock {
         }
         for it in &self.layout.items {
             if let Node::Widget(k) = it.node {
-                let w = if self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|w| w.widget == "search") {
+                let w = if self.settings.auto_balance_search && self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|w| w.widget == "search") {
                     self.search_w
                 } else {
                     it.w
@@ -1428,8 +1428,7 @@ impl Dock {
         let mut strip = self.strip();
         let start_w = if self.side() { 1.0 } else { self.settings.start_button_width as f32 };
         let mut moving = false;
-        // Auto-balance: smoothly grow/shrink the Search widget on the left side so the divider stays centered.
-        if !self.side() {
+        if self.settings.auto_balance_search && !self.side() {
             let apps_pos = strip.iter().position(|e| matches!(e, Strip::Apps(_)));
             let search_pos = strip.iter().position(|e| {
                 matches!(e, Strip::Widget(k, _) if self.widgets.items.get(*k).is_some_and(|it| it.widget == "search"))
@@ -1448,13 +1447,14 @@ impl Dock {
                             } else {
                                 moving |= approach(&mut self.search_w, target, k, 0.05);
                             }
-                            // Layout uses `target` so the divider & right side never bounce; drawn width eases via `search_w`.
                             *w = target;
                             self.widgets.widths[wi] = target;
                         }
                     }
                 }
             }
+        } else {
+            self.search_w = 0.0;
         }
         let _ = rtl;
         self.layout = self.fit_layout(start_w, &strip, empty_w);
@@ -1692,7 +1692,7 @@ impl Dock {
             .iter()
             .filter_map(|it| if let Node::Widget(k) = it.node { Some((k, it.w)) } else { None })
             .map(|(k, w)| {
-                let w = if self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|it| it.widget == "search") {
+                let w = if self.settings.auto_balance_search && self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|it| it.widget == "search") {
                     self.search_w
                 } else {
                     w
@@ -2597,11 +2597,21 @@ impl Dock {
         }
     }
 
-    /// Open or close the Start menu (Start button, Win key); true = now open.
+    /// Whether the Win-key / Start-button target (Start menu, or Search when `win_key_opens_search` is on) is open.
+    pub fn win_target_open(&self) -> bool {
+        self.widgets.win_target_open(self.settings.win_key_opens_search)
+    }
+
+    /// Open or close the Start menu (or Search when `win_key_opens_search` is on); true = now open.
     pub fn toggle_start(&mut self) -> bool {
         self.close_preview();
         self.menu = None;
-        self.widgets.toggle_menu()
+        if self.settings.win_key_opens_search {
+            self.widgets.input.release = None;
+            self.widgets.toggle_win_target(true)
+        } else {
+            self.widgets.toggle_menu()
+        }
     }
 
     pub fn toggle_win_key(&mut self) -> bool {

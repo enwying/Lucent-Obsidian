@@ -305,7 +305,7 @@ impl DockWidget for Search {
             ui.toggle_flyout = true;
         }
         let cy = r[1] + r[3] / 2.0;
-        let compact = r[2] < 64.0;
+        let compact = if cx.settings.auto_balance_search { r[2] < 64.0 } else { span == Span::One };
         self.compact = compact;
         if compact {
             ui.glyph(glyph::SEARCH, 15.0, r[0] + r[2] / 2.0, cy, muted);

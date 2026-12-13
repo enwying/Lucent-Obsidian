@@ -223,9 +223,13 @@ impl Media {
 
 impl DockWidget for Media {
     fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
-        let m = cx.data.get("media:state");
-        let idle = !flag(m, "available") || text(m, "title").is_empty();
-        if idle { 0.0 } else { super::span_width(size, span) }
+        if cx.settings.hide_idle_media {
+            let m = cx.data.get("media:state");
+            if !flag(m, "available") || text(m, "title").is_empty() {
+                return 0.0;
+            }
+        }
+        super::span_width(size, span)
     }
 
     fn expanded(&mut self, ui: &mut Ui, r: [f32; 4]) -> bool {
@@ -304,7 +308,25 @@ impl DockWidget for Media {
         let art_side = r[3] - 8.0;
         let art = [ui.at(r, 4.0, art_side), r[1] + 4.0, art_side, art_side];
         let inner_radius = (cx.card_radius - 4.0).max(6.0);
-        if idle || r[2] <= 0.0 {
+        if idle {
+            if cx.settings.hide_idle_media || r[2] <= 0.0 {
+                return;
+            }
+            ui.card(r, false);
+            ui.quad(Quad::new(art[0], art[1], art[2], art[3], cx.theme.card_hover).radius(inner_radius));
+            ui.music_note(art, text_c);
+            // The artwork opens Liner (the WebView's « Open Liner » button).
+            if ui.clicked(art) {
+                ui.act(Act::OpenLiner);
+            }
+            let x = art_side + 12.0;
+            let w = r[2] - x - 8.0;
+            if span == Span::One {
+                ui.label(cx.t("media.notPlaying"), font, 600, ui.at(r, x, w), w, cy, Align::Start, text_c);
+            } else {
+                ui.label(cx.t("media.notPlaying"), font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);
+                ui.label(cx.t("media.hint"), small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, muted_c);
+            }
             return;
         }
         let thumb = text(m, "thumbnail");

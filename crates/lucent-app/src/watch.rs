@@ -85,6 +85,7 @@ struct State {
     /// Over a fullscreen app, the cursor resting at the docked edge brings the dock back until it leaves.
     fullscreen_reveal: bool,
     keep_others: bool,
+    adaptive_keep_stretched: bool,
 }
 
 /// What `set_docks` needs besides the docks.
@@ -100,6 +101,8 @@ pub struct Rules {
     pub fullscreen_reveal: bool,
     /// Only the screen a game or fullscreen app covers loses its dock, and for as long as it is covered.
     pub keep_others: bool,
+    /// Keep the adaptive bar stretched while any visible, uncloaked maximized window exists on the monitor.
+    pub adaptive_keep_stretched: bool,
 }
 
 #[derive(Clone)]
@@ -115,6 +118,7 @@ impl Watch {
         s.generation += 1;
         (s.docks, s.auto_hide, s.hide_on_fullscreen, s.edge, s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others) = (docks, r.auto_hide, r.hide_on_fullscreen, Some(r.edge), r.desktop_only, r.fullscreen_reveal, r.game_mode, r.keep_others);
         s.hide_on_maximized = r.hide_on_maximized;
+        s.adaptive_keep_stretched = r.adaptive_keep_stretched;
         drop(s);
         self.poke();
     }
@@ -167,7 +171,7 @@ pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
 }
 
 /// Any visible, uncloaked, maximized app window on `monitor`: keeps the adaptive bar stretched when a smaller
-/// unmaximized window (popup, Explorer, Settings) is opened on top of a maximized app.
+/// unmaximized window is opened on top of a maximized app.
 fn any_maximized_on(monitor: RECT) -> bool {
     struct Ctx {
         monitor: RECT,
@@ -219,7 +223,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut last_tick = Instant::now();
     let mut was_gaming = false;
     loop {
-        let (docks, auto_hide, hide_full, hide_max, edge, desktop_only, reveal, game_mode, keep_others) = {
+        let (docks, auto_hide, hide_full, hide_max, edge, desktop_only, reveal, game_mode, keep_others, adaptive_keep_stretched) = {
             let mut s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
@@ -230,7 +234,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                     st.auto = AutoHide::default();
                 }
             }
-            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.hide_on_maximized, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others)
+            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.hide_on_maximized, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others, s.adaptive_keep_stretched)
         };
         let now = Instant::now();
         let front = unsafe { GetForegroundWindow() };
@@ -253,23 +257,26 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         }
         for (i, (d, st)) in docks.iter().zip(per.iter_mut()).enumerate() {
             let edge = d.edge.unwrap_or(edge);
-            // Clicking the dock itself or a transient focus gap must not shrink the adaptive bar mid-switch;
-            // and opening a smaller window on top of a maximized app keeps the bar stretched.
-            let transient_focus = fg.as_ref().is_none_or(|f| f.own_process);
-            let raw_maximized = if transient_focus {
-                st.maximized
+            let maximized = if adaptive_keep_stretched {
+                let transient_focus = fg.as_ref().is_none_or(|f| f.own_process);
+                let raw = if transient_focus {
+                    st.maximized
+                } else {
+                    maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor)
+                };
+                if raw {
+                    st.unmax_since = None;
+                    true
+                } else if st.maximized {
+                    let since = *st.unmax_since.get_or_insert(now);
+                    fast = true;
+                    now.duration_since(since) < Duration::from_millis(180)
+                } else {
+                    false
+                }
             } else {
-                maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor)
-            };
-            let maximized = if raw_maximized {
                 st.unmax_since = None;
-                true
-            } else if st.maximized {
-                let since = *st.unmax_since.get_or_insert(now);
-                fast = true;
-                now.duration_since(since) < Duration::from_millis(180)
-            } else {
-                false
+                maximized_on(fg.as_ref(), d.monitor)
             };
             let fullscreen = should_hide_for(fg.as_ref(), d.monitor, d3d);
             let mut full = (hide_full && fullscreen) || (hide_max && maximized);
