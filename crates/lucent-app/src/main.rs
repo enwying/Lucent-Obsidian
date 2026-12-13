@@ -3887,8 +3887,10 @@ impl ApplicationHandler<UserEvent> for App {
                 let next = (self.bars.first().map_or(0, |b| b.dock.media_frame) + 1) % m.frames.len();
                 for bar in &mut self.bars {
                     bar.dock.media_frame = next;
-                    bar.renderer.set_media(m.w, m.h, &m.frames[next].0);
-                    bar.force();
+                    if bar.shown {
+                        bar.renderer.set_media(m.w, m.h, &m.frames[next].0);
+                        bar.force();
+                    }
                 }
                 // Catch up without bursts after a long stall (the window was occluded, the PC slept).
                 self.media_due = Some((due + m.frames[next].1).max(now));
@@ -3903,6 +3905,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             *i = (*i + 1) % frames.len();
             for bar in bars.iter_mut() {
+                if !bar.shown {
+                    continue;
+                }
                 if let Some((layer, _)) = bar.dock.pictures.peek(key) {
                     bar.renderer.set_picture(layer, &frames[*i].0);
                     bar.force();

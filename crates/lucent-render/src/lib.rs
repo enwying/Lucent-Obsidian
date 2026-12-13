@@ -501,6 +501,7 @@ impl GlassRenderer {
         self.staged += bytes as u64;
         if self.staged > 16 << 20 {
             self.queue.submit(std::iter::empty());
+            let _ = self.device.poll(wgpu::PollType::Poll);
             self.staged = 0;
         }
     }
@@ -727,6 +728,7 @@ impl GlassRenderer {
         self.queue.submit([encoder.finish()]);
         self.staged = 0;
         self.queue.present(frame);
+        let _ = self.device.poll(wgpu::PollType::Poll);
         self.text.trim();
         true
     }
