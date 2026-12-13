@@ -91,6 +91,7 @@ struct State {
     fullscreen_reveal: bool,
     keep_others: bool,
     adaptive_keep_stretched: bool,
+    adaptive_split_stretch: bool,
 }
 
 /// What `set_docks` needs besides the docks.
@@ -108,6 +109,8 @@ pub struct Rules {
     pub keep_others: bool,
     /// Keep the adaptive bar stretched while any visible, uncloaked maximized window exists on the monitor.
     pub adaptive_keep_stretched: bool,
+    /// Keep the adaptive bar stretched when snapped split-screen windows fill the monitor.
+    pub adaptive_split_stretch: bool,
 }
 
 #[derive(Clone)]
@@ -124,6 +127,7 @@ impl Watch {
         (s.docks, s.auto_hide, s.hide_on_fullscreen, s.edge, s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others) = (docks, r.auto_hide, r.hide_on_fullscreen, Some(r.edge), r.desktop_only, r.fullscreen_reveal, r.game_mode, r.keep_others);
         s.hide_on_maximized = r.hide_on_maximized;
         s.adaptive_keep_stretched = r.adaptive_keep_stretched;
+        s.adaptive_split_stretch = r.adaptive_split_stretch;
         drop(s);
         self.poke();
     }
@@ -201,9 +205,8 @@ pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     })
 }
 
-/// Any visible, uncloaked, maximized or snapped split-screen app windows on `monitor`: keeps the adaptive bar stretched
-/// when a smaller window is opened on top of a maximized app, or when two+ windows fill the screen in Windows Snap.
-fn any_maximized_on(monitor: RECT) -> bool {
+/// Any visible, uncloaked, maximized or (when `split_stretch` is on) snapped split-screen app windows on `monitor`.
+fn any_maximized_on(monitor: RECT, split_stretch: bool) -> bool {
     struct Ctx {
         monitor: RECT,
         found: bool,
@@ -246,7 +249,7 @@ fn any_maximized_on(monitor: RECT) -> bool {
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
     }
-    ctx.found || covers_split(&ctx.rects, monitor)
+    ctx.found || (split_stretch && covers_split(&ctx.rects, monitor))
 }
 
 /// True when 2+ snapped windows together cover at least 85% of `monitor` (e.g. left/right or 3/4-way Snap).
@@ -317,7 +320,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut was_gaming = false;
     let mut un_game_since: Option<Instant> = None;
     loop {
-        let (docks, auto_hide, hide_full, hide_max, edge, desktop_only, reveal, game_mode, keep_others, adaptive_keep_stretched) = {
+        let (docks, auto_hide, hide_full, hide_max, edge, desktop_only, reveal, game_mode, keep_others, adaptive_keep_stretched, adaptive_split_stretch) = {
             let mut s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
@@ -328,7 +331,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                     st.auto = AutoHide::default();
                 }
             }
-            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.hide_on_maximized, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others, s.adaptive_keep_stretched)
+            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.hide_on_maximized, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others, s.adaptive_keep_stretched, s.adaptive_split_stretch)
         };
         let now = Instant::now();
         let front = unsafe { GetForegroundWindow() };
@@ -357,7 +360,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 let raw = if transient_focus {
                     st.maximized
                 } else {
-                    maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor)
+                    maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor, adaptive_split_stretch)
                 };
                 if raw {
                     st.unmax_since = None;

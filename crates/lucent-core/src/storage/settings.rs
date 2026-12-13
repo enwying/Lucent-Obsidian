@@ -321,6 +321,10 @@ pub struct Settings {
     pub adaptive_bar: bool,
     /// Keep the adaptive bar stretched while any visible, uncloaked maximized window exists on the monitor.
     pub adaptive_keep_stretched: bool,
+    /// Keep the adaptive bar stretched when snapped split-screen windows fill the monitor.
+    pub adaptive_split_stretch: bool,
+    /// Only show sound wave and music ambiance on the monitor hosting the media app window.
+    pub per_monitor_media: bool,
     /// Hide the in-bar media widget (width 0) while nothing is playing.
     pub hide_idle_media: bool,
     /// Windows key and Start button open the Search widget instead of the Start menu when Search is on the bar.
@@ -438,6 +442,8 @@ impl Default for Settings {
             full_width: false,
             adaptive_bar: false,
             adaptive_keep_stretched: false,
+            adaptive_split_stretch: false,
+            per_monitor_media: false,
             hide_idle_media: false,
             win_key_opens_search: false,
             auto_balance_search: false,
