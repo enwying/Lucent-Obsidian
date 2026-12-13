@@ -1388,8 +1388,13 @@ impl Dock {
         }
         for it in &self.layout.items {
             if let Node::Widget(k) = it.node {
-                let r = self.rect_of(&Key::Widget(k), it.w);
-                caps.push([r[0], pill[1] + (pill[3] - th) / 2.0, it.w, th]);
+                let w = if self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|w| w.widget == "search") {
+                    self.search_w
+                } else {
+                    it.w
+                };
+                let r = self.rect_of(&Key::Widget(k), w);
+                caps.push([r[0], pill[1] + (pill[3] - th) / 2.0, w, th]);
             }
         }
         let t = &self.theme;
@@ -1443,8 +1448,9 @@ impl Dock {
                             } else {
                                 moving |= approach(&mut self.search_w, target, k, 0.25);
                             }
-                            *w = self.search_w;
-                            self.widgets.widths[wi] = self.search_w;
+                            // Layout uses `target` so the divider & right side never bounce; drawn width eases via `search_w`.
+                            *w = target;
+                            self.widgets.widths[wi] = target;
                         }
                     }
                 }
@@ -1686,6 +1692,11 @@ impl Dock {
             .iter()
             .filter_map(|it| if let Node::Widget(k) = it.node { Some((k, it.w)) } else { None })
             .map(|(k, w)| {
+                let w = if self.search_w > 0.0 && self.widgets.items.get(k).is_some_and(|it| it.widget == "search") {
+                    self.search_w
+                } else {
+                    w
+                };
                 let r = self.rect_of(&Key::Widget(k), w);
                 let mut y = pill[1] + (pill[3] - th) / 2.0;
                 let mut x = r[0];
