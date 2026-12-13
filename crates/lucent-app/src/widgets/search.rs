@@ -298,7 +298,7 @@ impl DockWidget for Search {
         if span == Span::One { 8.0 + 24.0 + 8.0 } else { span_width(size, span) }
     }
 
-    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], _span: Span) {
+    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let (muted, faint, text_c, accent) = (cx.theme.muted, cx.theme.faint, cx.theme.text, cx.theme.accent);
         if ui.card(r, true) {

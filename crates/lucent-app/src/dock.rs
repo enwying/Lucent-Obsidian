@@ -2614,12 +2614,6 @@ impl Dock {
         }
     }
 
-    pub fn toggle_win_key(&mut self) -> bool {
-        self.close_preview();
-        self.menu = None;
-        self.widgets.toggle_search_or_menu()
-    }
-
     /// Escape, or a click in another window.
     pub fn dismiss(&mut self) -> bool {
         self.press = None;
