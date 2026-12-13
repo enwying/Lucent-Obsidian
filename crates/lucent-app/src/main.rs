@@ -1716,10 +1716,10 @@ impl App {
     /// Windows' own Start (Tauri parity: the second press used to close ours and open native Start).
     fn on_win_key(&mut self, press: u64) {
         win_key::answered(press);
-        let open: Vec<usize> = (0..self.bars.len()).filter(|&i| self.bars[i].dock.widgets.menu_open()).collect();
+        let open: Vec<usize> = (0..self.bars.len()).filter(|&i| self.bars[i].dock.widgets.search_or_menu_open()).collect();
         if open.is_empty() {
             let Some(bar) = self.bars.first_mut() else { return };
-            bar.dock.toggle_start();
+            bar.dock.toggle_win_key();
             // At once, not on the watcher's next poll: a slid-away bar comes back, a bar hidden behind a
             // fullscreen app shows over it until the menu closes (`peek`).
             bar.auto_hidden = false;
@@ -1734,7 +1734,7 @@ impl App {
         }
         for i in open {
             let bar = &mut self.bars[i];
-            bar.dock.toggle_start();
+            bar.dock.toggle_win_key();
             bar.sync_hit(i, &self.watch);
             bar.redraw();
         }

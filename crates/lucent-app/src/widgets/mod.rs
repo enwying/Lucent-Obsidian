@@ -465,12 +465,16 @@ impl Widgets {
         self.inst.len() - 1
     }
 
-    /// What the Windows key and Start button open: the Search bar when present on the dock, else the Start menu.
+    /// What the Windows keyboard key opens: the Search bar when present on the dock, else the Start menu.
     fn win_target_index(&self) -> usize {
         self.items.iter().position(|it| it.widget == "search").unwrap_or_else(|| self.menu_index())
     }
 
     pub fn menu_open(&self) -> bool {
+        self.open_index() == Some(self.menu_index())
+    }
+
+    pub fn search_or_menu_open(&self) -> bool {
         self.open_index() == Some(self.win_target_index())
     }
 
@@ -487,11 +491,19 @@ impl Widgets {
     }
 
     pub fn toggle_menu(&mut self) -> bool {
-        let i = self.win_target_index();
+        let i = self.menu_index();
         let mut acts = Vec::new();
         self.toggle(i, true, &mut acts);
         self.pending.extend(acts);
         self.menu_open()
+    }
+
+    pub fn toggle_search_or_menu(&mut self) -> bool {
+        let i = self.win_target_index();
+        let mut acts = Vec::new();
+        self.toggle(i, true, &mut acts);
+        self.pending.extend(acts);
+        self.search_or_menu_open()
     }
 
     /// The strip with the dock's app list where `apps` sits in the stored layout.
