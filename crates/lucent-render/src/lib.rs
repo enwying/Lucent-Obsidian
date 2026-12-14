@@ -257,9 +257,15 @@ impl Gpu {
                 list.push(a);
             }
         };
+        // AMD iGPUs (vendor 0x1002) leak 260 KB D3D12Core allocations per DirectComposition Present; when a discrete
+        // GPU is also available, Auto prefers it over the AMD iGPU (while keeping the iGPU as a fallback and honoring
+        // an explicit Integrated choice).
+        let has_discrete = all.iter().any(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu);
         if let Some((vendor, device)) = scanout {
-            if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
-                push(a.clone(), &mut candidates);
+            if !(vendor == 0x1002 && has_discrete) {
+                if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
+                    push(a.clone(), &mut candidates);
+                }
             }
         }
         if let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -267,7 +273,9 @@ impl Gpu {
             compatible_surface: Some(surface),
             ..Default::default()
         })) {
-            push(a, &mut candidates);
+            if !(a.get_info().vendor == 0x1002 && has_discrete) {
+                push(a, &mut candidates);
+            }
         }
         let (soft, hard): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
         hard.into_iter().chain(soft).for_each(|a| push(a, &mut candidates));
@@ -342,8 +350,10 @@ impl Gpu {
     /// This device can drive a window on the monitor scanned out by `scanout` without a cross-adapter copy.
     pub fn serves(&self, scanout: Option<(u32, u32)>, surface: &wgpu::Surface<'static>) -> bool {
         // A forced processor is the same on every monitor, whatever scans it out; an automatic one must own the
-        // monitor's output (no cross-adapter copy per present).
-        let ids_match = self.choice != GpuChoice::Auto || scanout.is_none_or(|ids| ids == self.ids);
+        // monitor's output (no cross-adapter copy per present), except AMD iGPUs (vendor 0x1002) leak D3D12Core
+        // memory on DirectComposition Present when a discrete GPU is already active.
+        let amd_igpu = scanout.is_some_and(|(v, _)| v == 0x1002) && self.adapter.get_info().device_type == wgpu::DeviceType::DiscreteGpu;
+        let ids_match = self.choice != GpuChoice::Auto || amd_igpu || scanout.is_none_or(|ids| ids == self.ids);
         ids_match && self.adapter.is_surface_supported(surface)
     }
 }
