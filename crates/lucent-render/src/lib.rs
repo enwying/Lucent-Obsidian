@@ -257,15 +257,10 @@ impl Gpu {
                 list.push(a);
             }
         };
-        // AMD iGPUs (vendor 0x1002) leak 260 KB D3D12Core allocations per DirectComposition Present; when a discrete
-        // GPU is also available, Auto prefers it over the AMD iGPU (while keeping the iGPU as a fallback and honoring
-        // an explicit Integrated choice).
         let has_discrete = all.iter().any(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu);
         if let Some((vendor, device)) = scanout {
-            if !(vendor == 0x1002 && has_discrete) {
-                if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
-                    push(a.clone(), &mut candidates);
-                }
+            if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
+                push(a.clone(), &mut candidates);
             }
         }
         if let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -273,9 +268,7 @@ impl Gpu {
             compatible_surface: Some(surface),
             ..Default::default()
         })) {
-            if !(a.get_info().vendor == 0x1002 && has_discrete) {
-                push(a, &mut candidates);
-            }
+            push(a, &mut candidates);
         }
         let (soft, hard): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
         hard.into_iter().chain(soft).for_each(|a| push(a, &mut candidates));
@@ -295,6 +288,17 @@ impl Gpu {
         };
         if let Some(wanted) = forced {
             candidates.sort_by_key(|a| a.get_info().device_type != wanted);
+        } else if has_discrete {
+            // AMD iGPUs (vendor 0x1002) leak 260 KB D3D12Core allocations on DirectComposition Present; in Auto,
+            // prefer a discrete GPU over an AMD iGPU while keeping the AMD iGPU ahead of software WARP as fallback.
+            candidates.sort_by_key(|a| {
+                let info = a.get_info();
+                (
+                    info.device_type == wgpu::DeviceType::Cpu,
+                    info.vendor == 0x1002 && info.device_type == wgpu::DeviceType::IntegratedGpu,
+                    info.device_type != wgpu::DeviceType::DiscreteGpu,
+                )
+            });
         }
         // `LUCENT_SOFTWARE_GPU=1`: WARP first, for a GPU whose driver accepts the device but draws nothing right.
         if std::env::var_os("LUCENT_SOFTWARE_GPU").is_some_and(|v| v == "1") {
