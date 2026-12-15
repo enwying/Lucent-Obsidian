@@ -192,6 +192,42 @@ fn resolve_gaming(was_gaming: bool, game_mode: bool, fg: Option<&ForegroundInfo>
     (hold, hold)
 }
 
+/// Resolves adaptive stretch when `adaptive_keep_stretched` is enabled: holds across transient shell/null
+/// transitions for 180 ms, but releases immediately when an unmaximized app or desktop is clearly in front.
+fn resolve_keep_stretched(
+    was_maximized: bool,
+    raw: bool,
+    fg: Option<&ForegroundInfo>,
+    unmax_since: &mut Option<Instant>,
+    now: Instant,
+) -> (bool, bool) {
+    if raw {
+        *unmax_since = None;
+        return (true, false);
+    }
+    if !was_maximized {
+        *unmax_since = None;
+        return (false, false);
+    }
+    let transient_shell = fg.is_none_or(|f| {
+        matches!(
+            f.class.as_str(),
+            "ForegroundStaging" | "TaskSwitcherWnd" | "TaskSwitcherOverlayWnd" | "MultitaskingViewFrame"
+        )
+    });
+    if transient_shell {
+        let since = *unmax_since.get_or_insert(now);
+        let hold = now.duration_since(since) < Duration::from_millis(180);
+        if !hold {
+            *unmax_since = None;
+        }
+        (hold, hold)
+    } else {
+        *unmax_since = None;
+        (false, false)
+    }
+}
+
 /// « Seulement sur le bureau » (Lucent 2.1.5 `desktop_in_front`): the desktop, a shell surface (Start, Alt+Tab, the
 /// tray) or Lucent itself is in front.
 pub fn desktop_in_front(fg: Option<&ForegroundInfo>) -> bool {
@@ -363,16 +399,9 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 } else {
                     maximized_on(fg.as_ref(), d.monitor) || any_maximized_on(d.monitor, adaptive_split_stretch)
                 };
-                if raw {
-                    st.unmax_since = None;
-                    true
-                } else if st.maximized {
-                    let since = *st.unmax_since.get_or_insert(now);
-                    fast = true;
-                    now.duration_since(since) < Duration::from_millis(180)
-                } else {
-                    false
-                }
+                let (m, keep_fast) = resolve_keep_stretched(st.maximized, raw, fg.as_ref(), &mut st.unmax_since, now);
+                fast |= keep_fast;
+                m
             } else {
                 st.unmax_since = None;
                 maximized_on(fg.as_ref(), d.monitor)
@@ -570,6 +599,24 @@ mod tests {
         let s1 = RECT { left: 100, top: 100, right: 700, bottom: 800 };
         let s2 = RECT { left: 800, top: 100, right: 1400, bottom: 800 };
         assert!(!covers_split(&[s1, s2], mon));
+    }
+
+    #[test]
+    fn unmaximizing_releases_immediately_for_normal_windows_and_holds_transient_shell() {
+        let small = RECT { left: 100, top: 100, right: 900, bottom: 700 };
+        let chrome = fg("Chrome_WidgetWin_1", small, false);
+        let staging = fg("ForegroundStaging", small, false);
+        let t0 = Instant::now();
+        let mut since = None;
+
+        // Unmaximized app window in front -> drops stretch immediately (0 ms delay).
+        assert_eq!(resolve_keep_stretched(true, false, Some(&chrome), &mut since, t0), (false, false));
+        assert!(since.is_none());
+
+        // Transient shell surface -> holds for 180 ms, then releases.
+        assert_eq!(resolve_keep_stretched(true, false, Some(&staging), &mut since, t0), (true, true));
+        assert_eq!(resolve_keep_stretched(true, false, Some(&staging), &mut since, t0 + Duration::from_millis(100)), (true, true));
+        assert_eq!(resolve_keep_stretched(true, false, Some(&staging), &mut since, t0 + Duration::from_millis(180)), (false, false));
     }
 }
 
